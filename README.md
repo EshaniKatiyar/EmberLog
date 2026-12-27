@@ -72,7 +72,7 @@ Machine: laptop with a 12th Gen Intel Core i5-12500H, 16 threads, in a Linux con
 
 | Measure | Target | Result | Detail |
 | --- | --- | --- | --- |
-| Import rate | at least 150 MB/s | 224 MB/s | median of 5 runs, slowest 39 |
+| Import rate | at least 150 MB/s | **74 MB/s, missed** | median of 5 runs, slowest 39 |
 | Index size on disk | no target | 18% of the logs | on top of the logs, which are stored as they are |
 | Match counts equal grep | all equal | all equal | 3 queries, 47,872, 25,581, 2,101,643 lines |
 | Narrow search (service, level, 1 hour) | p95 under 200 ms | p95 7.3 ms | 100 queries over HTTP, warm; cold cache not measured |
@@ -82,7 +82,7 @@ Machine: laptop with a 12th Gen Intel Core i5-12500H, 16 threads, in a Linux con
 | Time to detect a fault | under 30 s | slowest 15.2 s | 20 runs, median 10.8 s |
 | False alarms | 0 in 24 hours | 0 in 24 hours | 8 services of steady generated traffic, replayed, default rule |
 
-The same script on a 2-thread Linux cloud machine imported at 224 MB/s, so import speed depends heavily on the environment.
+The import limit here is most likely Docker's virtual disk on Windows, not the engine. On the same laptop, a 500 MB import kept entirely in memory ran at 216 MB/s (one run), and the full script on a 2-thread Linux cloud machine reached 224 MB/s.
 
 Median search time over the whole data set, warm cache:
 
@@ -101,8 +101,9 @@ Read this table honestly. ripgrep needs no import and no index, so for one searc
 Checked in December 2026. Free plans change, so look again first.
 
 1. **Neon**: create a free database and copy its connection string.
-2. **Render**: New > Blueprint, pick this repository. Set `ENGINE_SECRET` (`openssl rand -hex 32`) and `WEB_URL` (your Vercel address).
-3. **Vercel**: import the repository with root directory `web`. Set `DATABASE_URL`, the same `ENGINE_SECRET`, `ENGINE_URL` and `ENGINE_PUBLIC_URL` (both the Render address), `PUBLIC_URL` (the Vercel address), `DEMO=1` and a random `SETUP_KEY`.
+2. **Render**: New > Web Service, pick this repository, root directory `engine`, language Docker, instance type Free, health check path `/healthz`. Set `ENGINE_SECRET` (a long random string), `DEMO=1`, `SEGMENT_MB=16` and `RETAIN_MB=200`. Leave `WEB_URL` out for now. (`render.yaml` does the same as a Blueprint, but Render may ask for a card there.)
+3. **Vercel**: import the repository with root directory `web`. Set `DATABASE_URL`, the same `ENGINE_SECRET`, `ENGINE_URL` and `ENGINE_PUBLIC_URL` (both the Render address), `DEMO=1` and a random `SETUP_KEY`. Deploy.
+4. Add `PUBLIC_URL` (the Vercel address) on Vercel and redeploy. Add `WEB_URL` (the same address) on Render. The engine sends its secret to `WEB_URL`, so only ever put your own address there.
 
 Render's free engine sleeps after 15 idle minutes, wakes in about a minute and loses its disk. The app shows a recorded incident while it wakes, and the demo logs are rebuilt. Alerts pause while it sleeps.
 

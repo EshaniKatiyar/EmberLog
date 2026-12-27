@@ -38,7 +38,7 @@ export function secret() { const s = process.env.ENGINE_SECRET; if (!s || s.leng
 export async function engine(path: string, init: RequestInit & { ms?: number } = {}): Promise<Response> {
   try {
     const r = await fetch((process.env.ENGINE_URL ?? "http://localhost:7700") + path, { ...init, cache: "no-store", signal: AbortSignal.timeout(init.ms ?? 35000), headers: { "x-engine-secret": secret(), "content-type": "application/json" } });
-    if (r.status >= 502) throw new Error(String(r.status)); // the host answers this while the engine wakes
+    if (r.status >= 502 || !r.headers.get("content-type")?.includes("json")) throw new Error(String(r.status)); // while the engine wakes, the host answers with an error or its own HTML loading page
     return r;
   } catch (e) { if (init.signal?.aborted) throw e; throw new Fail(503, "engine_offline"); }
 }

@@ -5,3 +5,4 @@ engine/build*/
 data/
 .env
 .env.local
+.vscode/
