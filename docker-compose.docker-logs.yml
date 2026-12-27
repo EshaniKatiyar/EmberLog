@@ -1,0 +1,7 @@
+# Adds container logs: docker compose -f docker-compose.yml -f docker-compose.docker-logs.yml up
+# Access to the Docker socket is equal to root on this machine. Only do this on a machine you own.
+services:
+  engine:
+    user: root
+    environment: { DOCKER_SOCK: /var/run/docker.sock }
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]

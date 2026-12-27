@@ -1,0 +1,34 @@
+name: ci
+on: { push: {}, pull_request: {} }
+permissions: { contents: read }
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    defaults: { run: { working-directory: engine } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build libre2-dev libssl-dev clang libclang-rt-18-dev
+      - run: cmake -G Ninja -B build && ninja -C build && build/emberlog_tests
+      - name: Address and undefined-behaviour sanitizers
+        run: cmake -G Ninja -B build-san -DSANITIZE=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo && ninja -C build-san emberlog_tests && build-san/emberlog_tests
+      - name: Thread sanitizer
+        run: cmake -G Ninja -B build-tsan -DTSAN=ON && ninja -C build-tsan emberlog_tests && sudo sysctl vm.mmap_rnd_bits=28 && build-tsan/emberlog_tests
+      - name: Fuzz the parsers for one minute
+        run: cmake -G Ninja -B build-fuzz -DFUZZ=ON -DSANITIZE=ON -DCMAKE_CXX_COMPILER=clang++ && ninja -C build-fuzz emberlog_fuzz && build-fuzz/emberlog_fuzz -max_total_time=60 -timeout=5 -max_len=2000
+  web:
+    runs-on: ubuntu-24.04
+    defaults: { run: { working-directory: web } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: npm ci && npm run check && npm run build
+  compose:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up -d --build --wait-timeout 120
+      - name: The app answers and the engine has its rules
+        run: |
+          for i in $(seq 60); do curl -sf localhost:7700/healthz | grep -q '"configured":true' && curl -sf localhost:3000/login >/dev/null && exit 0; sleep 2; done
+          docker compose logs; exit 1

@@ -1,0 +1,15 @@
+# Free engine for the public demo. The web app goes on Vercel, the database on Neon.
+services:
+  - type: web
+    name: emberlog-engine
+    runtime: docker
+    plan: free
+    rootDir: engine
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    envVars:
+      - { key: ENGINE_SECRET, sync: false }
+      - { key: WEB_URL, sync: false }
+      - { key: DEMO, value: "1" }
+      - { key: SEGMENT_MB, value: "16" }
+      - { key: RETAIN_MB, value: "200" }

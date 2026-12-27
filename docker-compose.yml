@@ -1,0 +1,32 @@
+# docker compose up, then open http://localhost:3000
+# Ports are bound to this machine only. Before exposing them, set your own values in .env (see .env.example).
+services:
+  db:
+    image: postgres:17-alpine
+    environment: { POSTGRES_PASSWORD: "${DB_PASSWORD:-emberlog}", POSTGRES_DB: emberlog }
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres -d emberlog"], interval: 2s, retries: 30 }
+  engine:
+    build: ./engine
+    restart: unless-stopped
+    environment:
+      ENGINE_SECRET: "${ENGINE_SECRET:-local-only-change-before-exposing}"
+      WEB_URL: http://web:3000
+      DEMO: "${DEMO:-1}" # 1 = run the fake shop, so there is something to look at
+      TAIL: "${TAIL:-}" # /logs/app.log=my-app,/logs/other.log=other
+    ports: ["127.0.0.1:7700:7700"]
+    volumes: ["data:/data", "${LOG_DIR:-./logs}:/logs:ro"]
+  web:
+    build: ./web
+    restart: unless-stopped
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      DATABASE_URL: "postgres://postgres:${DB_PASSWORD:-emberlog}@db:5432/emberlog"
+      ENGINE_SECRET: "${ENGINE_SECRET:-local-only-change-before-exposing}"
+      ENGINE_URL: http://engine:7700
+      ENGINE_PUBLIC_URL: "${ENGINE_PUBLIC_URL:-http://localhost:7700}"
+      PUBLIC_URL: "${PUBLIC_URL:-http://localhost:3000}"
+      DEMO: "${DEMO:-1}"
+      SETUP_KEY: "${SETUP_KEY:-}"
+    ports: ["127.0.0.1:3000:3000"]
+volumes: { db: {}, data: {} }
