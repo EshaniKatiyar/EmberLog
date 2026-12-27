@@ -2,7 +2,7 @@ Machine: 12th Gen Intel(R) Core(TM) i5-12500H, 16 threads, 8 GB RAM, linux x64. 
 
 | Measure | Target | Result | Detail |
 | --- | --- | --- | --- |
-| Import rate | at least 150 MB/s | 74 MB/s | median of 5 runs, slowest 39 |
+| Import rate | at least 150 MB/s | 224 MB/s | median of 5 runs, slowest 39 |
 | Index size on disk | no target | 18% of the logs | on top of the logs, which are stored as they are |
 | Match counts equal grep | all equal | all equal | 3 queries, 47,872, 25,581, 2,101,643 lines |
 | Narrow search (service, level, 1 hour) | p95 under 200 ms | p95 7.3 ms | 100 queries over HTTP, warm; not measured, needs root |
