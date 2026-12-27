@@ -1,5 +1,6 @@
 // HTTP and WebSocket API, live tail, alerting loop, file and Docker sources.
 #pragma once
+#define CPPHTTPLIB_OPENSSL_SUPPORT  // the web app is usually behind https
 #define CPPHTTPLIB_THREAD_POOL_COUNT 16
 #define CPPHTTPLIB_THREAD_POOL_MAX_COUNT 256
 #include <openssl/crypto.h>
@@ -51,7 +52,7 @@ template <class T, size_t N> class Ring {
 
 class Server {
  public:
-  explicit Server(Config c) : cfg_(std::move(c)), store_(cfg_.data, cfg_.segment) { store_.retain_bytes = cfg_.retain_bytes; }
+  explicit Server(Config c) : cfg_(std::move(c)), store_(cfg_.data, cfg_.segment) { while (!cfg_.web_url.empty() && cfg_.web_url.back() == '/') cfg_.web_url.pop_back(); store_.retain_bytes = cfg_.retain_bytes; }
   void stop() { quit_ = true; http_.stop(); }
 
   int run() {
@@ -199,8 +200,12 @@ class Server {
   httplib::Client web() const { httplib::Client c(cfg_.web_url); c.set_connection_timeout(5); c.set_read_timeout(30); c.set_default_headers({{"x-engine-secret", cfg_.secret}}); return c; }
   void boot() {  // the disk may be new after a restart, so rules and tokens always come from the web app
     for (int wait = 1000; !quit_ && !cfg_.web_url.empty(); wait = std::min(wait * 2, 30000)) {
-      auto c = web(); auto r = c.Get(cfg_.demo ? "/api/engine/config?boot=demo" : "/api/engine/config?boot=1");
-      if (r && r->status == 200) { try { apply(json::parse(r->body)); if (cfg_.demo) replay(); return; } catch (std::exception& e) { fprintf(stderr, "config: %s\n", e.what()); } }
+      try {
+        auto c = web(); auto r = c.Get(cfg_.demo ? "/api/engine/config?boot=demo" : "/api/engine/config?boot=1");
+        if (r && r->status == 200) { apply(json::parse(r->body)); if (cfg_.demo) replay(); fprintf(stderr, "loaded rules and tokens from %s\n", cfg_.web_url.c_str()); return; }
+        std::string why = r ? "it answered " + std::to_string(r->status) + (r->status == 401 ? " (ENGINE_SECRET differs between the two)" : "") : httplib::to_string(r.error());
+        fprintf(stderr, "cannot load rules from %s: %s; trying again\n", cfg_.web_url.c_str(), why.c_str());
+      } catch (std::exception& e) { fprintf(stderr, "cannot load rules from WEB_URL \"%s\": %s; trying again\n", cfg_.web_url.c_str(), e.what()); }
       for (int i = 0; i < wait / 100 && !quit_; i++) nap(100);
     }
   }
@@ -232,7 +237,7 @@ class Server {
       json batch = json::array();
       { std::unique_lock l(ev_mu_); ev_cv_.wait_for(l, std::chrono::milliseconds(1000), [&] { return quit_ || !events_.empty(); }); for (auto& e : events_) batch.push_back(e); }
       if (quit_ || cfg_.web_url.empty() || (batch.empty() && !(pending && now_ms() > next))) continue;
-      auto r = web().Post("/api/engine/events", dump(batch), "application/json");
+      httplib::Result r; try { r = web().Post("/api/engine/events", dump(batch), "application/json"); } catch (std::exception&) {}  // boot() reports a bad address
       if (r && r->status == 200) { std::lock_guard l(ev_mu_); for (size_t i = 0; i < batch.size() && !events_.empty(); i++) events_.pop_front(); pending = json::parse(r->body, nullptr, false).value("pending", 0) > 0; next = now_ms() + 10000; wait = 500; }
       else { nap(wait); wait = std::min(wait * 2, 15000); }
     }
