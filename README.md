@@ -2,6 +2,8 @@
 
 Self-hosted log search and error-spike alerts. A C++20 engine stores and searches the logs; a Next.js app shows what is going wrong, and where.
 
+**Live demo:** https://emberlog-eshani.vercel.app (runs on a free host, so it can take about a minute to wake)
+
 ![Overview while a service is failing](docs/overview.png)
 
 The big panel is grey while everything is healthy and turns vermilion when an alert fires.

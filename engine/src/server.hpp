@@ -70,6 +70,7 @@ class Server {
 
  private:
   struct Batch { std::string data, svc; };
+  static inline const Rule BASE{"base", "", "*", "spike", 4, 10, 1, 1, 5, 0};  // tracks each service's usual error rate for the overview
   static constexpr size_t MAX_QUEUED = 32u << 20;
 
   // ---- ingest ----
@@ -202,7 +203,7 @@ class Server {
     for (int wait = 1000; !quit_ && !cfg_.web_url.empty(); wait = std::min(wait * 2, 30000)) {
       try {
         auto c = web(); auto r = c.Get(cfg_.demo ? "/api/engine/config?boot=demo" : "/api/engine/config?boot=1");
-        if (r && r->status == 200) { apply(json::parse(r->body)); if (cfg_.demo) replay(); fprintf(stderr, "loaded rules and tokens from %s\n", cfg_.web_url.c_str()); return; }
+        if (r && r->status == 200) { apply(json::parse(r->body)); if (cfg_.demo) replay(); learn(); fprintf(stderr, "loaded rules and tokens from %s\n", cfg_.web_url.c_str()); return; }
         std::string why = r ? "it answered " + std::to_string(r->status) + (r->status == 401 ? " (ENGINE_SECRET differs between the two)" : "") : httplib::to_string(r.error());
         fprintf(stderr, "cannot load rules from %s: %s; trying again\n", cfg_.web_url.c_str(), why.c_str());
       } catch (std::exception& e) { fprintf(stderr, "cannot load rules from WEB_URL \"%s\": %s; trying again\n", cfg_.web_url.c_str(), e.what()); }
@@ -221,7 +222,7 @@ class Server {
       nap(200); int64_t s = now_ms() / 1000 - 2;  // two seconds of grace for late lines
       for (int64_t e = std::max(last + 1, s - 60); e <= s; e++) {
         std::lock_guard l(cfg_mu_);
-        if (e % 10 == 0) for (auto& [svc, p] : counters_.window(e - 10, e)) { static const Rule base{"base", "", "*", "spike", 4, 10, 1, 1, 5, 0}; base_[svc].step(base, e * 1000, p.first, p.second); }
+        if (e % 10 == 0) for (auto& [svc, p] : counters_.window(e - 10, e)) { base_[svc].step(BASE, e * 1000, p.first, p.second); }
         for (auto& r : rules_) if (e % r.window_s == 0) for (auto& [svc, p] : counters_.window(e - r.window_s, e)) {
           if (r.service != "*" && r.service != svc) continue;
           auto& d = det_[{r.id, svc}]; auto ev = d.step(r, e * 1000, p.first, p.second);
@@ -244,11 +245,11 @@ class Server {
   }
   // Runs a rule over stored history. Used by the rule preview and the demo's first incident.
   struct Fired { std::string svc; int64_t from, to; Detector d; uint64_t total, errors; };
-  std::vector<Fired> preview(const Rule& r, int64_t from, int64_t to) {
+  std::vector<Fired> preview(const Rule& r, int64_t from, int64_t to, std::map<std::string, Detector>* end = nullptr) {
     int64_t w = r.window_s * 1000LL; from = from / w * w; uint32_t nb = uint32_t(std::clamp<int64_t>((to - from) / w, 1, 20000));
     Opts o; o.from = from; o.to = from + int64_t(nb) * w; o.limit = 0; o.buckets = nb; o.by_service = true; auto res = run_query(store_.snapshot(), Query::parse(r.service == "*" ? "" : "service:" + r.service), o);
     std::vector<Fired> out;
-    for (auto& [svc, a] : res.svcs) { Detector d; for (uint32_t b = 0; b < nb; b++) { auto e = d.step(r, from + int64_t(b + 1) * w, a.tb[b], a.eb[b]); if (e == Detector::FIRE) out.push_back({svc, from + int64_t(b + 1) * w, 0, d, a.tb[b], a.eb[b]}); if (e == Detector::RESOLVE) out.back().to = from + int64_t(b + 1) * w; } }
+    for (auto& [svc, a] : res.svcs) { Detector d; for (uint32_t b = 0; b < nb; b++) { auto e = d.step(r, from + int64_t(b + 1) * w, a.tb[b], a.eb[b]); if (e == Detector::FIRE) out.push_back({svc, from + int64_t(b + 1) * w, 0, d, a.tb[b], a.eb[b]}); if (e == Detector::RESOLVE) out.back().to = from + int64_t(b + 1) * w; } if (end) (*end)[svc] = d; }
     std::sort(out.begin(), out.end(), [](auto& a, auto& b) { return a.from < b.from; }); return out;
   }
 
@@ -258,6 +259,14 @@ class Server {
     Generator g(42); std::string b; int64_t now = now_ms(), a = now - 3600'000;
     for (int64_t t = a; t < now; t += 50) { bool f = t > now - 38 * 60000 && t < now - 34 * 60000; g.trace(t, f ? "payments" : "", b); if (b.size() > (1u << 20)) { store_.append(b, ""); b.clear(); } }
     store_.append(b, "");
+  }
+  // Learns what is normal from the last half hour of stored logs, so alerts work from the first second after a restart.
+  void learn() {
+    std::vector<Rule> rs; { std::lock_guard l(cfg_mu_); rs = rules_; } rs.push_back(BASE); int64_t to = now_ms() - 60000;
+    for (auto& r : rs) {
+      std::map<std::string, Detector> m; preview(r, to - 1800'000, to, &m); std::lock_guard l(cfg_mu_);
+      for (auto& [svc, d] : m) { d.firing = false; d.last.clear(); d.calm = 0; if (r.id == BASE.id) base_[svc] = d; else det_[{r.id, svc}] = d; }
+    }
   }
   void replay() {
     std::vector<Rule> rs; { std::lock_guard l(cfg_mu_); rs = rules_; }
